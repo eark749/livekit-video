@@ -180,7 +180,7 @@ class VideoAgent(Agent):
             )
             logger.warning("No captured frames available for this conversation")
 
-        messages = openai.utils.to_chat_ctx(copied_ctx, cache_key=self.llm)
+        messages, _ = copied_ctx.to_provider_format("openai")
         
         generation = self.get_current_trace().generation(
             name="llm_generation",
