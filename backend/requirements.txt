@@ -3,4 +3,4 @@ livekit-agents[openai,silero,deepgram,cartesia,turn-detector]
 python-dotenv
 fastapi
 uvicorn
-langfuse
+langfuse<3

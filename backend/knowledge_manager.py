@@ -45,7 +45,7 @@ class KnowledgeManager:
         content = {}
         for domain, file_path in self.knowledge_files.items():
             if file_path.exists():
-                with open(file_path, 'r') as f:
+                with open(file_path, 'r', encoding='utf-8') as f:
                     content[domain] = f.read()
             else:
                 content[domain] = ""

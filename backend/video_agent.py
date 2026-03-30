@@ -180,7 +180,7 @@ class VideoAgent(Agent):
             )
             logger.warning("No captured frames available for this conversation")
 
-        messages = openai.utils.to_chat_ctx(copied_ctx, cache_key=self.llm)
+        messages, _ = copied_ctx.to_provider_format("openai")
         
         generation = self.get_current_trace().generation(
             name="llm_generation",
@@ -283,11 +283,20 @@ async def entrypoint(ctx: JobContext) -> None:
     logger.info(f"Connected to room: {ctx.room.name}")
     logger.info(f"Local participant: {ctx.room.local_participant.identity}")
 
+    # Wait for a participant to join if the room is empty at dispatch time
     if len(ctx.room.remote_participants) == 0:
-        logger.info("No remote participants in room, exiting")
-        return
+        logger.info("No remote participants yet, waiting for someone to join...")
+        participant_joined = asyncio.Event()
 
-    logger.info(f"Found {len(ctx.room.remote_participants)} remote participants")
+        def on_participant_connected(participant: rtc.RemoteParticipant) -> None:
+            logger.info(f"Participant joined: {participant.identity}")
+            participant_joined.set()
+
+        ctx.room.on("participant_connected", on_participant_connected)
+        await participant_joined.wait()
+        ctx.room.off("participant_connected", on_participant_connected)
+
+    logger.info(f"Found {len(ctx.room.remote_participants)} remote participant(s), starting session")
     # Create a simple agent session without custom frame rate
     # Just use the default settings which should work fine
     session = AgentSession()
