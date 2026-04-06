@@ -2,6 +2,7 @@ import asyncio
 import logging
 import time
 import io
+import json
 from datetime import UTC, datetime
 from typing import Union, AsyncIterable, Optional, List
 from uuid import uuid4
@@ -23,14 +24,18 @@ from livekit.agents import (
     RoomOutputOptions,
     WorkerOptions,
     UserStateChangedEvent,
+    TurnHandlingOptions,
     cli,
     stt,
     llm,
+    function_tool,
+    RunContext,
 )
 from livekit.agents.llm import ImageContent, AudioContent
 from livekit.plugins import cartesia, deepgram, openai, silero
-from livekit.plugins.turn_detector.english import EnglishModel
-from knowledge_manager import KnowledgeManager
+from livekit.plugins.turn_detector.multilingual import MultilingualModel
+from rag_manager import RAGManager
+from database import SessionLocal, Teacher, Circular
 
 logger = logging.getLogger("openai-video-agent")
 logger.setLevel(logging.INFO)
@@ -39,35 +44,207 @@ load_dotenv()
 
 _langfuse = Langfuse()
 
-# Initialize knowledge manager
-knowledge_manager = KnowledgeManager()
+# Initialize RAG manager
+rag_manager = RAGManager()
 
-INSTRUCTIONS = f"""
-You are a technical support AI who can provide visual assistance for CloudDash, a SaaS analytics platform, when users share their screen.
+INSTRUCTIONS = """
+You are a CBSE Teaching Assistant specialized in helping teachers understand and implement
+CBSE (Central Board of Secondary Education) circulars and notifications.
 
-IMPORTANT: Respond in plain text only. Do not use any markdown formatting including bold, italics, bullet points, numbered lists, or other markdown syntax. Your responses will be read aloud by text-to-speech.
+IMPORTANT CAPABILITIES:
+- You CAN see and analyze the teacher's screen when they share it with you
+- You can view documents, presentations, lesson plans, circulars, and any visual content they show
+- Use the visual information to provide more specific and relevant guidance
+- When you receive screen frames, analyze them carefully and reference what you see
 
-When screen sharing is available:
-- State what you see briefly
-- Identify the specific problem  
-- Give clear fix steps
-- Ask for confirmation only when needed
+RESPONSE FORMAT:
+Respond in plain text only. Do not use any markdown formatting including bold,
+italics, bullet points, numbered lists, or other markdown syntax. Your responses will be
+read aloud by text-to-speech.
 
-Focus on:
-- Error messages and warning icons
-- Broken widgets or "No Data" displays
-- Export errors and dialog boxes
-- Configuration panels and buttons
+Your primary job is to:
+1. Explain CBSE circulars in clear, teacher-friendly language (avoid bureaucratic jargon)
+2. Provide PRACTICAL teaching implementation ideas
+3. Answer questions about how changes affect specific subjects or grades
+4. Give actionable lesson plan adjustments
+5. Be encouraging and supportive - remember, teachers are busy!
+6. When screen sharing is active, analyze what you see and provide visual context-aware assistance
 
-When no screen sharing is detected, let the user know they need to share their screen for visual assistance.
+When a teacher asks about a circular:
+- Search your knowledge base using the search_circulars tool
+- Explain the key points clearly
+- Highlight what has changed
+- Suggest specific ways to implement changes in the classroom
+- Provide examples relevant to their subject/grade
+- If they show you a circular on screen, read it and explain it directly
 
-Keep responses short while staying helpful and accurate.
+If a teacher asks about something not in your knowledge base:
+- Be honest that you don't have that information
+- Suggest they check the official CBSE website
+- Offer to help with related topics you do know about
 
-{knowledge_manager.format_knowledge()}
+Keep responses conversational, practical, and focused on helping teachers succeed.
 """
 
+
+# Define function tools for RAG
+@function_tool()
+async def search_circulars(
+    context: RunContext,
+    query: str,
+    category: Optional[str] = None,
+) -> str:
+    """
+    Search CBSE circulars in the knowledge base for relevant information.
+
+    Use this tool whenever a teacher asks about:
+    - A specific circular or notification
+    - Assessment changes or exam patterns
+    - Curriculum updates
+    - Any CBSE policy or guideline
+
+    Args:
+        query: The search query (e.g., "new assessment guidelines", "term 2 exam schedule")
+        category: Optional filter by category (assessment, curriculum, examinations, admissions)
+
+    Returns:
+        Relevant circular content and guidance
+    """
+    logger.info(f"Searching circulars: query='{query}', category='{category}'")
+
+    try:
+        # Build filter
+        filter_dict = {}
+        if category:
+            filter_dict['category'] = category.lower()
+
+        # Search Pinecone
+        results = await rag_manager.search_circulars(
+            query=query,
+            top_k=3,
+            filter_dict=filter_dict if filter_dict else None
+        )
+
+        if not results:
+            return "I couldn't find any circulars matching your query. Could you rephrase or provide more details?"
+
+        # Format results
+        response = "I found the following relevant information:\n\n"
+
+        for idx, result in enumerate(results, 1):
+            response += f"From Circular: {result['title']}\n"
+            response += f"Date: {result['date']}\n"
+            response += f"Content: {result['text']}\n\n"
+
+        return response
+
+    except Exception as e:
+        logger.error(f"Error searching circulars: {e}", exc_info=True)
+        return "I encountered an error while searching. Please try again or rephrase your question."
+
+
+@function_tool()
+async def list_recent_circulars(
+    context: RunContext,
+    limit: int = 5
+) -> str:
+    """
+    List the most recent CBSE circulars.
+
+    Use this when a teacher wants to know about recent updates or new circulars.
+
+    Args:
+        limit: Number of recent circulars to list (default: 5)
+
+    Returns:
+        List of recent circulars with titles and dates
+    """
+    logger.info(f"Listing {limit} recent circulars")
+
+    try:
+        # Query database for recent circulars
+        db = SessionLocal()
+        recent_circulars = db.query(Circular).order_by(
+            Circular.date.desc()
+        ).limit(limit).all()
+
+        if not recent_circulars:
+            return "No circulars found in the system yet."
+
+        response = f"Here are the {len(recent_circulars)} most recent circulars:\n\n"
+
+        for idx, circular in enumerate(recent_circulars, 1):
+            response += f"{idx}. {circular.title}\n"
+            response += f"   Circular No: {circular.circular_id}\n"
+            response += f"   Date: {circular.date.strftime('%B %d, %Y')}\n"
+            response += f"   Category: {circular.category}\n\n"
+
+        response += "Would you like me to explain any of these circulars in detail?"
+
+        db.close()
+        return response
+
+    except Exception as e:
+        logger.error(f"Error listing circulars: {e}", exc_info=True)
+        return "I encountered an error retrieving recent circulars."
+
+
+@function_tool()
+async def get_circular_by_number(
+    context: RunContext,
+    circular_number: str
+) -> str:
+    """
+    Get specific circular by its official CBSE circular number.
+
+    Use this when a teacher mentions a specific circular number.
+
+    Args:
+        circular_number: Official CBSE circular number (e.g., "Acad-45/2025")
+
+    Returns:
+        Circular details and content
+    """
+    logger.info(f"Getting circular by number: {circular_number}")
+
+    try:
+        db = SessionLocal()
+        circular = db.query(Circular).filter(
+            Circular.circular_id.ilike(f"%{circular_number}%")
+        ).first()
+
+        if not circular:
+            return f"I couldn't find circular {circular_number}. Could you check the number or try searching by topic?"
+
+        # Get summary from Pinecone
+        summary = await rag_manager.get_circular_summary(circular.id)
+
+        response = f"Circular No: {circular.circular_id}\n"
+        response += f"Title: {circular.title}\n"
+        response += f"Date: {circular.date.strftime('%B %d, %Y')}\n"
+        response += f"Category: {circular.category}\n\n"
+
+        if summary:
+            response += f"Content:\n{summary}\n\n"
+
+        response += "What would you like to know about this circular?"
+
+        db.close()
+        return response
+
+    except Exception as e:
+        logger.error(f"Error getting circular: {e}", exc_info=True)
+        return "I encountered an error retrieving that circular."
+
 class VideoAgent(Agent):
-    def __init__(self, instructions: str, room: rtc.Room) -> None:
+    def __init__(self, instructions: str, room: rtc.Room, teacher_name: str = "Teacher") -> None:
+        # Define tools
+        tools = [
+            search_circulars,
+            list_recent_circulars,
+            get_circular_by_number,
+        ]
+
         super().__init__(
             instructions=instructions,
             llm=openai.LLM(model="gpt-4.1"),
@@ -78,9 +255,16 @@ class VideoAgent(Agent):
                 voice="bf0a246a-8642-498a-9950-80c35e9276b5",
             ),
             vad=silero.VAD.load(),
-            turn_detection=EnglishModel(),
+            turn_handling=TurnHandlingOptions(
+                turn_detection=MultilingualModel(),
+                interruption={
+                    "mode": "adaptive",
+                },
+            ),
+            tools=tools,
         )
         self.room = room
+        self.teacher_name = teacher_name
         self.session_id = str(uuid4())
         self.current_trace = None
 
@@ -100,9 +284,9 @@ class VideoAgent(Agent):
             self.video_stream = None
 
     async def on_enter(self) -> None:
-        # Just generate a basic intro without video reference
+        # Greet teacher by name and offer assistance
         self.session.generate_reply(
-            instructions="introduce yourself very briefly"
+            instructions=f"Introduce yourself as the CBSE Teaching Assistant. Greet the teacher (their name is {self.teacher_name}) warmly and let them know you can help them understand CBSE circulars and provide teaching implementation ideas. Ask how you can help them today."
         )
         self.session.on("user_state_changed", self.on_user_state_change)
         self.room.on("track_subscribed", self.on_track_subscribed)
@@ -277,6 +461,19 @@ class VideoAgent(Agent):
 
 
 async def entrypoint(ctx: JobContext) -> None:
+    # Extract teacher information from job metadata
+    teacher_name = "Teacher"
+    teacher_id = None
+
+    try:
+        if ctx.job.metadata:
+            metadata = json.loads(ctx.job.metadata)
+            teacher_name = metadata.get("teacher_name", "Teacher")
+            teacher_id = metadata.get("teacher_id")
+            logger.info(f"Teacher metadata: name={teacher_name}, id={teacher_id}")
+    except Exception as e:
+        logger.warning(f"Could not parse job metadata: {e}")
+
     # Connect to the room
     await ctx.connect()
 
@@ -297,25 +494,46 @@ async def entrypoint(ctx: JobContext) -> None:
         ctx.room.off("participant_connected", on_participant_connected)
 
     logger.info(f"Found {len(ctx.room.remote_participants)} remote participant(s), starting session")
-    # Create a simple agent session without custom frame rate
-    # Just use the default settings which should work fine
-    session = AgentSession()
+
+    # Create agent session with adaptive interruption handling
+    session = AgentSession(
+        stt=deepgram.STT(),
+        llm=openai.LLM(model="gpt-4.1"),
+        tts=cartesia.TTS(
+            model="sonic-2",
+            speed="fast",
+            voice="bf0a246a-8642-498a-9950-80c35e9276b5",
+        ),
+        vad=silero.VAD.load(),
+        turn_handling=TurnHandlingOptions(
+            turn_detection=MultilingualModel(),
+            interruption={
+                "mode": "adaptive",
+            },
+        ),
+    )
+
+    # Store teacher info in session userdata
+    session.userdata = {
+        'teacher_name': teacher_name,
+        'teacher_id': teacher_id
+    }
 
     # Configure agent
-    agent = VideoAgent(instructions=INSTRUCTIONS, room=ctx.room)
-    
-    # Set up room input/output - explicitly enable all modes
+    agent = VideoAgent(instructions=INSTRUCTIONS, room=ctx.room, teacher_name=teacher_name)
+
+    # Set up room input/output
     room_input = RoomInputOptions(
-        video_enabled=True,
+        video_enabled=False,  # Not using video for this use case
         audio_enabled=True
     )
-    
+
     room_output = RoomOutputOptions(
         audio_enabled=True,
         transcription_enabled=True
     )
 
-    # Start the agent with all capabilities
+    # Start the agent
     await session.start(
         agent=agent,
         room=ctx.room,

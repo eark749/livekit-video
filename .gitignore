@@ -1,3 +1,8 @@
+# Root level
+.venv/
+.env
+.claude/
+
 # Backend specific
 backend/venv/
 backend/.env

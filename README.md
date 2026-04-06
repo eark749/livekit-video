@@ -1,25 +1,25 @@
-# LiveKit AI Video Agent
+# CBSE Teaching Assistant 🎓
 
-A complete AI-powered video conferencing application that combines LiveKit's real-time infrastructure with advanced AI capabilities including speech-to-text, language models, and text-to-speech. This project demonstrates how to build an AI agent that can see, hear, and interact with users through video calls.
+An AI-powered voice assistant for CBSE teachers that automatically tracks, explains, and provides implementation guidance for CBSE circulars and notifications.
 
 ## Features
 
-- **Real-time Video & Audio**: Built on LiveKit's robust infrastructure
-- **AI-Powered Conversations**: Uses GPT-4 with video context awareness
-- **Voice Interaction**: Deepgram STT and Cartesia TTS for natural conversations
-- **Knowledge Base Integration**: Built-in knowledge system for domain-specific assistance
-- **Screen Sharing Support**: Agent can see and respond to shared screens
-- **Observability**: Integrated with Langfuse for monitoring and analytics
-- **Technical Support Demo**: Example implementation for visual technical support
+- **Automated Circular Discovery**: Daily crawler scrapes CBSE website for new circulars
+- **Instant Notifications**: Email alerts when new circulars are published
+- **Voice-Based Q&A**: Natural conversation with LiveKit video agent
+- **RAG-Powered Search**: Semantic search using Pinecone vector database
+- **Teaching Implementation Guidance**: Practical classroom implementation ideas
+- **Multi-Level Crawling**: Extracts main circulars, annexures, and embedded documents
 
 ## Architecture
 
-The application consists of four main components:
+The system consists of five main components:
 
-1. **Frontend (React)**: User interface built with LiveKit Components for video conferencing
-2. **Backend API (FastAPI)**: REST API server for token generation and room management
-3. **LiveKit Server**: Real-time infrastructure for video/audio streaming and room coordination
-4. **Video Agent (LiveKit Agent)**: AI-powered agent with STT, LLM, TTS, and knowledge base integration
+1. **Frontend (React)**: User interface for teachers to connect with the voice agent
+2. **Backend API (FastAPI)**: REST API for teacher registration, circular management, and search
+3. **LiveKit Server**: Real-time voice infrastructure
+4. **Voice Agent (LiveKit Agent)**: AI-powered agent with RAG capabilities
+5. **Crawler & Scheduler**: Automated daily scraping and notification system
 
 ```mermaid
 sequenceDiagram
@@ -59,9 +59,10 @@ sequenceDiagram
 ### Prerequisites
 
 - Python 3.8+
-- Node.js 18+
+- Node.js 18+ (for frontend)
 - LiveKit server instance
-- API keys for: OpenAI, Deepgram, Cartesia, Langfuse
+- API keys for: OpenAI, Pinecone, Deepgram, Cartesia, Langfuse (optional)
+- Optional: SendGrid (email)
 
 ### Environment Setup
 
@@ -73,17 +74,16 @@ cd livekit-video
 
 2. Set up environment variables:
 ```bash
-# Create .env file in the root directory
-LIVEKIT_API_KEY=your_livekit_api_key
-LIVEKIT_API_SECRET=your_livekit_api_secret
-LIVEKIT_URL=wss://your-livekit-server.com
-
-OPENAI_API_KEY=your_openai_api_key
-DEEPGRAM_API_KEY=your_deepgram_api_key
-CARTESIA_API_KEY=your_cartesia_api_key
-LANGFUSE_PUBLIC_KEY=your_langfuse_public_key
-LANGFUSE_SECRET_KEY=your_langfuse_secret_key
-LANGFUSE_HOST=your_langfuse_host
+# Create .env file in the backend directory
+cd backend
+cp .env.example .env
+# Edit .env with your API keys:
+# - LIVEKIT credentials
+# - OPENAI_API_KEY
+# - PINECONE_API_KEY
+# - DEEPGRAM_API_KEY
+# - CARTESIA_API_KEY
+# - SENDGRID_API_KEY (optional)
 ```
 
 ### Backend Setup
@@ -104,14 +104,24 @@ source venv/bin/activate  # On Windows: venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-4. Start the FastAPI server:
+4. Run setup to initialize database and Pinecone:
+```bash
+python setup.py
+```
+
+5. Start the FastAPI server:
 ```bash
 python api.py
 ```
 
-5. In a separate terminal, start the LiveKit agent:
+6. In a separate terminal, start the LiveKit agent:
 ```bash
 python video_agent.py dev
+```
+
+7. (Optional) In another terminal, start the scheduler for automatic crawling:
+```bash
+python scheduler.py
 ```
 
 ### Frontend Setup
@@ -135,97 +145,138 @@ npm run dev
 
 ## Usage
 
-### Basic Setup
-1. **Join a Room**: Enter your name and click "Connect"
-2. **Enable Screen Share**: Share your screen for the agent to see
-3. **Start Talking**: The agent will respond using voice and can reference what it sees
+### 1. Register as a Teacher
+```bash
+curl -X POST http://localhost:8000/api/teachers/register \
+  -H "Content-Type: application/json" \
+  -d '{
+    "name": "Your Name",
+    "email": "your@email.com",
+    "subjects": ["Mathematics"],
+    "grades": ["Class 10"],
+    "notification_channels": ["email"]
+  }'
+```
 
-### Demo Scenarios
-Use the included CloudDash demo application to showcase the agent's capabilities:
+### 2. Upload Initial Circulars (Optional)
+```bash
+curl -X POST http://localhost:8000/api/circulars/upload \
+  -F "title=Assessment Guidelines 2026" \
+  -F "circular_id=Acad-01/2026" \
+  -F "category=assessment" \
+  -F "date=2026-04-01" \
+  -F "files=@circular.pdf"
+```
 
-1. **Open CloudDash**: Navigate to `clouddash/index.html` in your browser
-2. **Share the CloudDash screen** in your LiveKit session
-3. **Trigger demo issues** and ask the agent for help:
-   - **Widget Issue**: "Can you help me fix this Performance Metrics widget?"
-   - **Export Issue**: Try to export data in CSV format and ask "I'm getting an export error, can you help?"
+### 3. Connect to Voice Agent
+1. **Get Token**: Visit `http://localhost:8000/api/get-token?participant=YourName`
+2. **Join Room**: Use the frontend or LiveKit client with the token
+3. **Start Talking**: Ask questions about CBSE circulars
 
-The agent will visually identify problems and guide you through step-by-step solutions using its knowledge base.
+### Example Conversation
+- "What are the latest circulars?"
+- "Tell me about the new assessment guidelines"
+- "How can I implement these changes in my Class 10 math curriculum?"
+
+The agent will search the knowledge base and provide practical teaching implementation ideas.
 
 ## Key Components
 
 ### Video Agent (`backend/video_agent.py`)
 
 The core AI agent that handles:
-- Video frame processing during user speech
-- Integration with OpenAI's GPT-4 for visual understanding
+- Integration with OpenAI's GPT-4 for conversation
 - Speech-to-text with Deepgram
 - Text-to-speech with Cartesia
+- RAG-powered circular search using Pinecone
+- Function tools for searching and retrieving circulars
 - Langfuse observability tracking
 
-Key features:
-- Captures frames at 1fps continuously
-- Sends multiple frames (first, middle, most recent) for better context
-- Includes comprehensive error handling and logging
+### CBSE Crawler (`backend/cbse_crawler.py`)
+
+Multi-level recursive crawler that:
+- Scrapes CBSE website circular listings
+- Follows detail page links
+- Downloads all PDFs (main documents + annexures)
+- Extracts embedded links from PDF content
+- Deduplicates by URL and content hash
+- Processes documents and adds to vector database
+
+### RAG Manager (`backend/rag_manager.py`)
+
+Manages Pinecone vector database:
+- Generates OpenAI embeddings for circular chunks
+- Stores embeddings with metadata in Pinecone
+- Semantic search across all circulars
+- Supports filtering by category, date, etc.
+
+### Document Processor (`backend/document_processor.py`)
+
+Processes PDF documents:
+- Extracts text using PyPDF2 and pdfplumber
+- Chunks text into 1000-character segments
+- Extracts hyperlinks and circular references
+- Cleans and normalizes text
+
+### Notification Service (`backend/notification_service.py`)
+
+Sends notifications to teachers:
+- Email via SendGrid
+- Tracks delivery status
 
 ### API Server (`backend/api.py`)
 
 FastAPI server providing:
-- Token generation for LiveKit rooms
-- Room creation and management
-- CORS configuration for frontend access
+- Teacher registration and management
+- Circular listing and search
+- Manual circular upload
+- LiveKit token generation with teacher metadata
+- System statistics and health checks
 
-### Knowledge Manager (`backend/knowledge_manager.py`)
+### Scheduler (`backend/scheduler.py`)
 
-Manages domain-specific knowledge:
-- Loads markdown files from the knowledge directory
-- Formats content for AI context
-- Supports multiple knowledge domains (dashboard, export, permissions)
+Automated task scheduler:
+- Runs daily crawler at 2 AM
+- Triggers notifications for new circulars
+- Logs execution statistics
 
 ### Frontend (`frontend/src/App.tsx`)
 
 React application featuring:
 - LiveKit room connection
-- Video conference interface
+- Voice interface for teachers
 - Token-based authentication
-- Real-time video and audio
 
-## Knowledge Base
+## Configuration
 
-The application includes a knowledge base system for domain-specific assistance:
-
-- **Dashboard Configuration** (`backend/knowledge/dashboard.md`): Widget setup, permissions, troubleshooting
-- **Data Export** (`backend/knowledge/export.md`): Export formats, limitations, common issues
-- **Permissions System** (`backend/knowledge/permissions.md`): RBAC, inheritance, user management
+See `backend/.env.example` for all configuration options including:
+- LiveKit credentials
+- AI service API keys (OpenAI, Deepgram, Cartesia)
+- Pinecone configuration
+- Notification service credentials (SendGrid)
+- Crawler settings (schedule, timeouts, limits)
 
 ## Customization
 
-### Swapping AI Components
+### Changing Notification Channels
 
-The agent uses LiveKit's plugin system, making it easy to swap components:
-
-```python
-# Change STT provider
-from livekit.plugins import assemblyai
-stt=assemblyai.STT()
-
-# Change LLM provider
-from livekit.plugins import anthropic
-llm=anthropic.LLM(model="claude-3-sonnet")
-
-# Change TTS provider
-from livekit.plugins import elevenlabs
-tts=elevenlabs.TTS(voice="your-voice-id")
+Update teacher preferences via API:
+```bash
+curl -X PUT http://localhost:8000/api/teachers/{id} \
+  -d '{"notification_channels": ["email"]}'
 ```
 
-### Adding Knowledge Domains
+### Adjusting Crawler Schedule
 
-1. Create a new markdown file in `backend/knowledge/`
-2. Update the `knowledge_files` mapping in `KnowledgeManager`
-3. The agent will automatically include the new knowledge in its context
+Modify in `.env`:
+```bash
+CRAWLER_HOUR=2        # Hour to run (0-23)
+CRAWLER_MINUTE=0      # Minute to run (0-59)
+```
 
-### Modifying Agent Behavior
+### Customizing Agent Instructions
 
-Update the `INSTRUCTIONS` constant in `video_agent.py` to change the agent's personality, capabilities, or domain focus.
+Update the `INSTRUCTIONS` constant in `video_agent.py` to change the agent's personality or focus.
 
 ## Observability
 
@@ -251,23 +302,25 @@ Access your Langfuse dashboard to monitor agent performance and optimize respons
 
 This project requires API keys from:
 
-- **LiveKit**: Real-time infrastructure
-- **OpenAI**: GPT-4 language model
+- **LiveKit**: Real-time voice infrastructure
+- **OpenAI**: GPT-4 language model and embeddings
+- **Pinecone**: Vector database for RAG
 - **Deepgram**: Speech-to-text
 - **Cartesia**: Text-to-speech
+- **SendGrid**: Email notifications (optional)
 - **Langfuse**: Observability (optional)
 
-All services offer free tiers for development and testing.
+Most services offer free tiers for development and testing.
 
-## Business Applications
+## Use Cases
 
-This technology enables various use cases:
+This system can be adapted for:
 
-- **Technical Support**: Visual troubleshooting with screen sharing
-- **Customer Onboarding**: Interactive product walkthroughs
-- **Remote Assistance**: Equipment setup and configuration
-- **Training & Education**: Interactive software tutorials
-- **Professional Services**: Real-time consulting with visual context
+- **Educational Institutions**: Automated circular tracking for any education board
+- **Corporate Compliance**: Track and explain regulatory updates
+- **Legal Teams**: Monitor and explain new legislation
+- **Healthcare**: Track medical guidelines and protocol updates
+- **Government Agencies**: Distribute and explain policy changes
 
 ## License
 
@@ -279,5 +332,13 @@ This technology enables various use cases:
 
 ## Support
 
-For questions about this implementation, please [open an issue](link-to-issues).
-For LiveKit-specific questions, visit the [LiveKit documentation](https://docs.livekit.io/).
+For detailed documentation, see `CBSE_README.md`.
+
+For questions about LiveKit, visit the [LiveKit documentation](https://docs.livekit.io/).
+
+## Acknowledgments
+
+- LiveKit for real-time voice infrastructure
+- OpenAI for embeddings and language models
+- Pinecone for vector database
+- CBSE for educational circulars
